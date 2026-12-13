@@ -208,7 +208,7 @@ tr.year span{font:400 12px var(--sans);color:var(--muted);margin-left:8px}
 .formbtns .right{margin-left:auto}
 .err{color:var(--red);font-size:14px;font-weight:600}
 .err:empty{display:none}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:24px;background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;z-index:100;max-width:min(520px,90vw);box-shadow:0 10px 30px rgba(0,0,0,.2);font-size:14px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:88px;background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;z-index:100;max-width:min(520px,90vw);box-shadow:0 10px 30px rgba(0,0,0,.2);font-size:14px}
 
 @media (max-width:980px){
   .top-inner{flex-wrap:wrap;gap:6px 20px;padding:10px 16px 0}
@@ -259,6 +259,7 @@ tr.year span{font:400 12px var(--sans);color:var(--muted);margin-left:8px}
           <hr>
           <button data-action="saveas">Gem som ny fil…</button>
           <button data-action="dbx-saveas" id="dbxSaveBtn">Gem i Dropbox som…</button>
+          <button data-action="dbx-move" id="dbxMoveBtn">Flyt eller omdøb i Dropbox…</button>
           <hr>
           <button data-action="new">Start en tom fil</button>
           <hr>
@@ -390,7 +391,10 @@ function changed() { dirty = true; saveLocal(); render(); scheduleAutoSave(); }
 const origFrist = a => addWorkdays(a.dato, LOVFRIST);
 const gaeldendeFrist = a => a.frist || origFrist(a);
 const aktById = id => S.akt.find(a => a.id === id);
-const klagerFor = id => S.klager.filter(k => k.aktId === id);
+const klagerFor = id => S.klager.filter(k => k.aktId === id).sort((a, b) => (a.dato || '').localeCompare(b.dato || ''));
+const isGenov = k => /^Myndigheden selv/.test(k?.instans || '');
+const videresendt = k => S.klager.find(x => x.forrigeId === k.id);
+const klageTitel = k => isGenov(k) ? 'Genovervejelse hos myndigheden' : 'Klage til ' + (k.instans || 'klageinstans');
 const eventsFor = (id) => S.events.filter(e => e.sagId === id).sort((a, b) => (a.dato || '').localeCompare(b.dato || ''));
 
 /* Hvor mange arbejdsdage er en frist overskredet (svar for sent, eller stadig åben efter fristen) */
@@ -463,7 +467,7 @@ function renderFile() {
   if (oldFormat && dirty) state = 'Ikke gemt, gammelt format';
   $('fileChip').innerHTML = `<span class="name" title="${esc(fileName)}">${esc(fileName || 'Ingen Excel-fil')}</span><span class="state ${cls}"><span class="dot"></span>${esc(state)}</span>`
 
-  $('fileNote').textContent = (autoOn && autoTarget() ? 'Appen gemmer automatisk. ' : '') + (dbx ? '“Gem” gemmer filen i Dropbox.' : canFS ? '“Gem” skriver direkte i den åbne Excel-fil.' : 'Din browser kan ikke skrive direkte i filen. “Gem” henter en ny kopi til Overførsler.');
+  $('fileNote').textContent = (autoOn && autoTarget() ? 'Appen gemmer automatisk. ' : '') + (dbx ? 'Filen ligger i Dropbox: ' + dbx.path + '.' : canFS ? '“Gem” skriver direkte i den åbne Excel-fil.' : 'Din browser kan ikke skrive direkte i filen. “Gem” henter en ny kopi til Overførsler.');
 }
 
 function renderResume() {
@@ -471,6 +475,7 @@ function renderResume() {
   rb.disabled = !canFS || !lastName;
   rb.textContent = lastName ? 'Åbn senest brugte fil (' + lastName + ')' : 'Åbn senest brugte fil';
   rb.title = !canFS ? 'Kræver Chrome eller Edge' : !lastName ? 'Du har ikke åbnet en fil i appen endnu' : '';
+  $('dbxMoveBtn').hidden = !dbx || !DROPBOX_APP_KEY;
   for (const id of ['dbxOpenBtn', 'dbxSaveBtn']) { $(id).hidden = !DROPBOX_APP_KEY; $(id).disabled = !dbxReady(); $(id).title = dbxReady() ? '' : 'Dropbox virker kun, når appen åbnes fra sin webadresse'; }
   $('autoBtn').textContent = autoOn ? '✓ Gem automatisk' : 'Gem automatisk (slået fra)';
   if (conflict) { $('resume').innerHTML = conflictBanner(); return; }
@@ -591,7 +596,7 @@ function renderAkt() {
     const meta = [a.myndighed, a.sagsnr ? 'sagsnr. ' + a.sagsnr : '', a.journalist].filter(Boolean).map(esc).join(', ');
     html += `<tr class="case s-${fi.cls}" data-open="${a.id}">
       <td><button class="ctitle" data-action="open-case" data-id="${a.id}">${esc(a.emne || 'Uden titel')}</button><div class="meta">${meta}</div>
-        ${kl.map(k => `<span class="tag">Klaget, ${esc(k.status.toLowerCase())}</span>`).join(' ')}</td>
+        ${kl.map(k => `<span class="tag">${isGenov(k) ? 'Genovervejelse' : esc(k.instans)}, ${esc(k.status.toLowerCase())}</span>`).join(' ')}</td>
       <td class="date" data-l="Anmodet">${fmt(a.dato)}</td>
       <td data-l="Frist">${fristCell(a)}</td>
       <td class="date" data-l="Svar">${a.svardato ? fmt(a.svardato) : '<span class="muted">Afventer</span>'}</td>
@@ -617,7 +622,7 @@ function renderKlage() {
       const a = aktById(k.aktId), ki = klageInfo(k);
       return `<tr class="case s-${ki.cls}" data-open="${k.id}">
         <td><button class="ctitle" data-action="open-case" data-id="${k.id}">${esc(a ? a.emne : 'Ikke koblet til en aktindsigt')}</button>
-          <div class="meta">${[a?.myndighed, k.sagsnr ? 'klagesag ' + k.sagsnr : ''].filter(Boolean).map(esc).join(', ')}</div>
+          <div class="meta">${[a?.myndighed, k.sagsnr ? 'klagesag ' + k.sagsnr : '', k.forrigeId ? 'efter genovervejelse hos myndigheden' : ''].filter(Boolean).map(esc).join(', ')}</div>
           ${a ? '' : '<span class="tag warn">Vælg aktindsigt</span>'}</td>
         <td data-l="Instans">${esc(k.instans)}</td>
         <td class="date" data-l="Klaget">${fmt(k.dato)}</td>
@@ -728,8 +733,10 @@ function klageForm(k = {}, aktId = '') {
   const isNew = !k.id;
   if (!S.akt.length) { toast('Opret først en aktindsigt, som klagen kan kobles til.'); return; }
   const sel = k.aktId || aktId;
+  const prev = k.forrigeId ? S.klager.find(x => x.id === k.forrigeId) : null;
   const akts = S.akt.slice().sort((a, b) => (b.dato || '').localeCompare(a.dato || ''));
-  openModal(isNew ? 'Ny klage' : 'Rediger klage', `<form id="f" class="grid2" novalidate>
+  openModal(isNew ? (prev ? 'Send videre til klageinstans' : 'Ny klage') : 'Rediger klage', `<form id="f" class="grid2" novalidate>
+    ${prev ? `<div class="full hint" style="margin-top:0">Videresendt efter ${esc(klageTitel(prev).toLowerCase())}${prev.dato ? ' fra ' + fmt(prev.dato) : ''}.</div>` : ''}
     <div class="full"><label for="akt">Aktindsigt *</label><select id="akt" name="aktId" required><option value="">Vælg aktindsigt…</option>${akts.map(a => `<option value="${a.id}"${a.id === sel ? ' selected' : ''}>${esc(a.emne || 'Uden titel')} · ${esc(a.myndighed)}${a.sagsnr ? ' · ' + esc(a.sagsnr) : ''}</option>`).join('')}</select>
       ${!isNew && !aktById(k.aktId) ? `<div class="hint">Klagen er ikke koblet${k._emne ? ` (i filen stod der: “${esc(k._emne)}”)` : ''}. Vælg den rigtige aktindsigt.</div>` : ''}</div>
     <div><label for="ksag">Klagesagsnummer</label><input id="ksag" name="sagsnr" value="${esc(k.sagsnr)}"></div>
@@ -740,6 +747,8 @@ function klageForm(k = {}, aktId = '') {
     <div><label for="kres">Resultat</label><select id="kres" name="resultat">${opts(KL_RES, k.resultat || 'Afventer')}</select></div>
     <div id="genWrap"><label for="kgen">Genbehandlingsfrist</label><input id="kgen" type="date" name="genbehandlingFrist" value="${k.genbehandlingFrist || ''}"></div>
     <div class="full"><label for="kbem">Bemærkninger</label><textarea id="kbem" name="bemaerkning">${esc(k.bemaerkning)}</textarea></div>
+    <input type="hidden" name="forrigeId" value="${esc(k.forrigeId || '')}">
+    ${isNew && prev ? `<div class="full"><label style="display:flex;gap:8px;align-items:flex-start;font-weight:500"><input type="checkbox" name="afslutForrige" checked style="width:auto;margin-top:3px"> <span>Markér genovervejelsen hos myndigheden som afgjort: myndigheden fastholdt afgørelsen. Der tilføjes også hændelsen “Sendt videre til klageinstansen”.</span></label></div>` : ''}
     <div class="full err" id="ferr" role="alert"></div>
     <div class="full formbtns"><button class="btn primary">Gem klage</button><button type="button" class="btn" data-action="close">Annuller</button>
       ${isNew ? '' : `<button type="button" class="btn danger right" data-action="trash-klage" data-id="${k.id}">Flyt til papirkurv</button>`}</div>
@@ -754,8 +763,14 @@ function klageForm(k = {}, aktId = '') {
     if (!o.aktId) err.push('Vælg den aktindsigt, klagen hører til.');
     if (!isYmd(o.dato)) err.push('Klagedato skal udfyldes.');
     if (err.length) { $('ferr').textContent = err.join(' '); return; }
+    const afslut = o.afslutForrige === 'on'; delete o.afslutForrige;
+    if (!o.forrigeId) delete o.forrigeId;
     if (isNew) S.klager.push(normKlage({ id: uid(), ...o }));
     else { const t = S.klager.find(x => x.id === k.id); Object.assign(t, o); delete t._emne; normKlage(t); }
+    if (isNew && prev && afslut) {
+      if (prev.status !== 'Afgjort') { prev.resultat = 'Ikke medhold (Stadfæstet)'; normKlage(prev); }
+      if (!S.events.some(e => e.sagId === prev.id && e.type === 'Sendt videre til klageinstansen')) S.events.push({ id: uid(), sagId: prev.id, sagType: 'klage', type: 'Sendt videre til klageinstansen', dato: o.dato, nyFrist: '', note: o.instans });
+    }
     closeModal(); changed(); toast(isNew ? 'Klagen er oprettet' : 'Ændringerne er gemt i appen');
   };
 }
@@ -832,14 +847,15 @@ function renderDrawer() {
     const a = s.obj, fi = aktFristInfo(a), kl = klagerFor(a.id);
     html = `<div class="dhead"><div class="kind"><span>Aktindsigt${a.sagsnr ? ', sagsnr. ' + esc(a.sagsnr) : ''}</span><button class="xbtn" data-action="close-drawer" aria-label="Luk">×</button></div>
       <h3 id="dTitle">${esc(a.emne || 'Uden titel')}</h3><div class="muted">${esc(a.myndighed)}</div>
-      <div class="dactions"><button class="btn primary" data-action="edit-akt" data-id="${a.id}">Rediger</button><button class="btn" data-action="new-event" data-id="${a.id}">Tilføj hændelse</button>${kl.length ? '' : `<button class="btn" data-action="new-klage" data-id="${a.id}">Opret klage</button>`}</div></div>
+      <div class="dactions"><button class="btn primary" data-action="edit-akt" data-id="${a.id}">Rediger</button><button class="btn" data-action="new-event" data-id="${a.id}">Tilføj hændelse</button><button class="btn" data-action="new-klage" data-id="${a.id}">${kl.length ? 'Opret ny klage' : 'Opret klage'}</button></div></div>
       <div class="dbody">
         <div class="c-${fi.cls}" style="margin-bottom:18px">${fristCell(a)}</div>
         <dl class="facts">${fact('Anmodet', fmt(a.dato))}${fact('Lovfrist', fmt(origFrist(a)))}${fact('Gældende svarfrist', a.frist ? fmt(a.frist) : 'Lovfristen')}${fact('Svar modtaget', fmt(a.svardato))}${fact('Status', esc(a.status))}${fact('Afgørelse', verdict(a.medhold))}${fact('Journalist', esc(a.journalist))}${fact('Sagsnummer', esc(a.sagsnr))}</dl>
         ${a.bemaerkning ? `<div class="notes">${esc(a.bemaerkning)}</div>` : ''}
-        ${kl.map(k => { const ki = klageInfo(k); return `<div class="section-h">Klage<button class="btn sm" data-action="edit-klage" data-id="${k.id}">Rediger klage</button></div>
+        ${kl.map(k => { const ki = klageInfo(k), fw = videresendt(k), pr = k.forrigeId ? S.klager.find(x => x.id === k.forrigeId) : null; return `<div class="section-h">${esc(klageTitel(k))}<button class="btn sm" data-action="edit-klage" data-id="${k.id}">Rediger</button></div>
+          ${pr ? `<div class="meta" style="margin:-4px 0 8px">↳ Videresendt efter ${esc(klageTitel(pr).toLowerCase())}</div>` : ''}
           <div class="subcase"><div class="c-${ki.cls}"><span class="flabel">${esc(ki.txt)}</span></div><dl class="facts">${fact('Klageinstans', esc(k.instans))}${fact('Klagesag', esc(k.sagsnr))}${fact('Klaget', fmt(k.dato))}${fact('Forventet afgørelse', fmt(k.frist))}${fact('Status', esc(k.status))}${fact('Resultat', verdict(k.resultat))}${k.genbehandlingFrist ? fact('Genbehandlingsfrist', fmt(k.genbehandlingFrist)) : ''}</dl>
-          ${k.bemaerkning ? `<div class="notes" style="margin-top:12px">${esc(k.bemaerkning)}</div>` : ''}<div class="dactions"><button class="btn sm" data-action="new-event" data-id="${k.id}">Tilføj hændelse til klagen</button></div></div>`; }).join('')}
+          ${k.bemaerkning ? `<div class="notes" style="margin-top:12px">${esc(k.bemaerkning)}</div>` : ''}<div class="dactions"><button class="btn sm" data-action="new-event" data-id="${k.id}">Tilføj hændelse</button>${isGenov(k) && !fw ? `<button class="btn sm primary" data-action="forward-klage" data-id="${k.id}">Send videre til klageinstans</button>` : ''}${fw ? `<span class="meta" style="align-self:center">Sendt videre til ${esc(fw.instans)}</span>` : ''}</div></div>`; }).join('')}
         <div class="section-h">Forløb</div>${flowHtml(flowFor(a))}
       </div>`;
   } else {
@@ -1001,8 +1017,8 @@ function workbookSheets() {
   return [
     { name: 'Aktindsigter', cols: [{ h: 'ID', w: 12 }, { h: 'Titel/emne', w: 40 }, { h: 'Myndighed', w: 24 }, { h: 'Journalist', w: 18 }, { h: 'Sagsnummer', w: 14 }, { h: 'Anmodningsdato', w: 15, t: 'date' }, { h: 'Lovfrist (7 arbejdsdage)', w: 15, t: 'date' }, { h: 'Gældende svarfrist', w: 15, t: 'date' }, { h: 'Faktisk svardato', w: 15, t: 'date' }, { h: 'Status', w: 17 }, { h: 'Afgørelse', w: 18 }, { h: 'Bemærkninger', w: 50, t: 'wrap' }],
       rows: akt.map(a => [a.id, a.emne, a.myndighed, a.journalist, a.sagsnr, a.dato, origFrist(a), a.frist, a.svardato, a.status, a.medhold, a.bemaerkning]) },
-    { name: 'Klagesager', cols: [{ h: 'ID', w: 12 }, { h: 'Aktindsigt-ID', w: 12 }, { h: 'Aktindsigt (emne)', w: 36 }, { h: 'Klagesagsnummer', w: 16 }, { h: 'Klageinstans', w: 22 }, { h: 'Klagedato', w: 13, t: 'date' }, { h: 'Forventet afgørelse', w: 15, t: 'date' }, { h: 'Status', w: 24 }, { h: 'Resultat', w: 28 }, { h: 'Genbehandlingsfrist', w: 15, t: 'date' }, { h: 'Bemærkninger', w: 50, t: 'wrap' }],
-      rows: kl.map(k => [k.id, k.aktId, aktById(k.aktId)?.emne || k._emne || '', k.sagsnr, k.instans, k.dato, k.frist, k.status, k.resultat, k.genbehandlingFrist, k.bemaerkning]) },
+    { name: 'Klagesager', cols: [{ h: 'ID', w: 12 }, { h: 'Aktindsigt-ID', w: 12 }, { h: 'Aktindsigt (emne)', w: 36 }, { h: 'Klagesagsnummer', w: 16 }, { h: 'Klageinstans', w: 22 }, { h: 'Klagedato', w: 13, t: 'date' }, { h: 'Forventet afgørelse', w: 15, t: 'date' }, { h: 'Status', w: 24 }, { h: 'Resultat', w: 28 }, { h: 'Genbehandlingsfrist', w: 15, t: 'date' }, { h: 'Bemærkninger', w: 50, t: 'wrap' }, { h: 'Videresendt fra klage-ID', w: 14 }],
+      rows: kl.map(k => [k.id, k.aktId, aktById(k.aktId)?.emne || k._emne || '', k.sagsnr, k.instans, k.dato, k.frist, k.status, k.resultat, k.genbehandlingFrist, k.bemaerkning, k.forrigeId]) },
     { name: 'Hændelser', cols: [{ h: 'ID', w: 12 }, { h: 'Sags-ID', w: 12 }, { h: 'Sagstype', w: 11 }, { h: 'Sag (titel)', w: 36 }, { h: 'Type', w: 24 }, { h: 'Dato', w: 13, t: 'date' }, { h: 'Ny frist', w: 13, t: 'date' }, { h: 'Notat', w: 60, t: 'wrap' }],
       rows: evs.map(e => [e.id, e.sagId, e.sagType === 'klage' ? 'Klage' : 'Aktindsigt', titelFor(e), e.type, e.dato, e.nyFrist, e.note]) },
     { name: 'Papirkurv', cols: [{ h: 'ID', w: 12 }, { h: 'Type', w: 12 }, { h: 'Titel', w: 40 }, { h: 'Slettet', w: 13, t: 'date' }, { h: 'Data (rør ikke)', w: 30 }],
@@ -1124,7 +1140,7 @@ function bookToState(book) {
     if (!a && sn) a = st.akt.find(x => x.sagsnr && x.sagsnr === sn);
     if (!a && em) { const m = st.akt.filter(x => norm(x.emne) === norm(em)); if (m.length === 1) a = m[0]; else if (m.length > 1) notes.push(`Klagen “${em}” passer på flere aktindsigter. Vælg den rigtige under Klageregnskab.`); }
     const k = {
-      id: newId(pick(r, 'ID')), aktId: a ? a.id : '', sagsnr: str(pick(r, 'Klagesagsnummer')), instans: str(pick(r, 'Klageinstans')) || 'Anden',
+      id: newId(pick(r, 'ID')), aktId: a ? a.id : '', forrigeId: str(pick(r, 'Videresendt fra klage-ID')), sagsnr: str(pick(r, 'Klagesagsnummer')), instans: str(pick(r, 'Klageinstans')) || 'Anden',
       dato: normDate(pick(r, 'Klagedato')), frist: normDate(pick(r, 'Forventet afgørelse')), status: str(pick(r, 'Status')) || 'Under behandling',
       resultat: str(pick(r, 'Resultat', 'Klageresultat/Medhold')) || 'Afventer', genbehandlingFrist: normDate(pick(r, 'Genbehandlingsfrist')), bemaerkning: str(pick(r, 'Bemærkninger'))
     };
@@ -1369,22 +1385,113 @@ function setDbxSource(meta) {
 }
 
 /* Vis Excel-filerne i appens Dropbox-mappe */
-async function dbxPicker() {
-  if (!dbxAuth()) return dbxLogin('open');
-  openModal('Åbn fra Dropbox', '<p class="muted">Henter listen over filer…</p>');
-  try {
-    let res = await dbxRpc('files/list_folder', { path: '', recursive: false }), all = res.entries;
-    while (res.has_more) { res = await dbxRpc('files/list_folder/continue', { cursor: res.cursor }); all = all.concat(res.entries); }
-    const files = all.filter(f => f['.tag'] === 'file' && /\.xlsx$/i.test(f.name)).sort((a, b) => (b.server_modified || '').localeCompare(a.server_modified || ''));
-    const when = s => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleString('da-DK', { dateStyle: 'medium', timeStyle: 'short' }); };
-    $('modalBody').innerHTML = files.length
-      ? `<p class="muted">Excel-filer i appens mappe i din Dropbox.</p><div class="register"><table><tbody>${files.map(f => `<tr><td><b>${esc(f.name)}</b><div class="meta">Ændret ${esc(when(f.server_modified))}</div></td><td style="text-align:right;vertical-align:middle"><button class="btn sm primary" data-action="dbx-open-file" data-path="${esc(f.path_display || f.path_lower)}">Åbn</button></td></tr>`).join('')}</tbody></table></div>
-         <div class="formbtns mt"><button class="btn" data-action="close">Annuller</button><button class="linkbtn right" data-action="dbx-disconnect">Afbryd forbindelsen til Dropbox</button></div>`
-      : `<p>Der er ingen Excel-filer i appens mappe i din Dropbox endnu. Mappen hedder <b>Apps</b> og ligger øverst i din Dropbox. Inde i den har appen sin egen mappe.</p>
-         <p>Du kan enten lægge din Excel-fil i den mappe og prøve igen, eller åbne filen her i appen og vælge “Gem i Dropbox som…”.</p>
-         <div class="formbtns mt"><button class="btn primary" data-action="dbx-open">Prøv igen</button><button class="btn" data-action="close">Luk</button></div>`;
-  } catch (e) { closeModal(); dbxFail('Dropbox kunne ikke vise dine filer', e, 'open'); }
+/* Mappevælger til Dropbox: bruges til at åbne, gemme som og flytte/omdøbe filen */
+const DBX_DIR_KEY = DBX_FILE_KEY + '_dir';
+const DBX_ROOT_LABEL = 'Appens mappe';
+const dirOf = p => (p || '').slice(0, Math.max(0, (p || '').lastIndexOf('/')));
+const joinPath = (dir, name) => (dir || '') + '/' + name;
+const FOLDER_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="flex:none;color:var(--stamp)"><path fill="currentColor" d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.6c.6 0 1.2.3 1.6.7L12 6h6.5A2.5 2.5 0 0 1 21 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z"/></svg>';
+const FILE_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style="flex:none;color:#2E7A4E"><path fill="currentColor" d="M6 3h8l5 5v11.5A1.5 1.5 0 0 1 17.5 21h-11A1.5 1.5 0 0 1 5 19.5v-15A1.5 1.5 0 0 1 6 3zm7.5 1.5V9H18"/></svg>';
+let br = null;
+
+function dbxDefaultDir() {
+  if (dbx) return dirOf(dbx.path);
+  try { return localStorage.getItem(DBX_DIR_KEY) || ''; } catch { return ''; }
 }
+const rememberDir = d => { try { localStorage.setItem(DBX_DIR_KEY, d || ''); } catch { } };
+
+async function dbxBrowse(mode, path) {
+  if (!dbxAuth()) return dbxLogin(mode === 'open' ? 'open' : 'saveas');
+  if (mode === 'move' && !dbx) return;
+  const name = mode === 'open' ? '' : mode === 'move' ? dbx.name : (fileName || 'Aktindsigt-og-klager.xlsx').replace(/\.xlsx$/i, '') + '.xlsx';
+  br = { mode, path: path ?? dbxDefaultDir(), entries: [], name, loading: true };
+  openModal({ open: 'Åbn fra Dropbox', save: 'Gem i Dropbox som…', move: 'Flyt eller omdøb filen i Dropbox' }[mode], '');
+  await brLoad();
+}
+
+async function brLoad(fallback = true) {
+  br.loading = true; brRender();
+  try {
+    let res = await dbxRpc('files/list_folder', { path: br.path, recursive: false }), all = res.entries;
+    while (res.has_more) { res = await dbxRpc('files/list_folder/continue', { cursor: res.cursor }); all = all.concat(res.entries); }
+    br.entries = all; br.loading = false; brRender();
+  } catch (e) {
+    if (fallback && br.path && e instanceof DbxError && e.status === 409) { br.path = ''; return brLoad(false); }
+    closeModal(); dbxFail('Dropbox kunne ikke vise mappen', e, br.mode === 'open' ? 'open' : 'saveas');
+  }
+}
+
+function brRender() {
+  if (!br || $('modal').hidden) return;
+  const when = s => { const d = new Date(s); return isNaN(d) ? '' : d.toLocaleString('da-DK', { dateStyle: 'medium', timeStyle: 'short' }); };
+  const parts = br.path ? br.path.split('/').slice(1) : [];
+  const crumbs = [`<button class="linkbtn" data-action="br-go" data-path="">${DBX_ROOT_LABEL}</button>`]
+    .concat(parts.map((p, i) => `<button class="linkbtn" data-action="br-go" data-path="${esc('/' + parts.slice(0, i + 1).join('/'))}">${esc(p)}</button>`)).join(' <span class="muted">/</span> ');
+  const folders = br.entries.filter(e => e['.tag'] === 'folder').sort((a, b) => a.name.localeCompare(b.name, 'da'));
+  const files = br.entries.filter(e => e['.tag'] === 'file' && /\.xlsx$/i.test(e.name)).sort((a, b) => (b.server_modified || '').localeCompare(a.server_modified || ''));
+  const row = (icon, main, sub, right) => `<tr><td><div style="display:flex;gap:10px;align-items:center">${icon}<div style="min-width:0">${main}${sub ? `<div class="meta">${sub}</div>` : ''}</div></div></td><td style="text-align:right;vertical-align:middle;width:1%;white-space:nowrap">${right || ''}</td></tr>`;
+  const rows = br.loading ? `<tr><td class="muted">Henter…</td></tr>`
+    : folders.map(f => row(FOLDER_SVG, `<button class="ctitle" style="font-size:15px" data-action="br-go" data-path="${esc(f.path_display || f.path_lower)}">${esc(f.name)}</button>`, '', '')).join('')
+      + files.map(f => {
+        const cur = dbx && (f.path_lower === dbx.path.toLowerCase());
+        const right = br.mode === 'open' ? `<button class="btn sm primary" data-action="dbx-open-file" data-path="${esc(f.path_display || f.path_lower)}">Åbn</button>` : '';
+        const nameEl = br.mode === 'open' ? `<b>${esc(f.name)}</b>` : `<button class="linkbtn" style="color:var(--ink);font-size:14px" data-action="br-pick" data-name="${esc(f.name)}">${esc(f.name)}</button>`;
+        return row(FILE_SVG, nameEl + (cur ? ' <span class="tag">Åben nu</span>' : ''), 'Ændret ' + esc(when(f.server_modified)), right);
+      }).join('')
+      || `<tr><td class="muted">${br.mode === 'open' ? 'Der er ingen Excel-filer eller mapper her.' : 'Mappen er tom.'}</td></tr>`;
+  const bottom = br.mode === 'open'
+    ? `<div class="formbtns mt"><button class="btn" data-action="close">Annuller</button><button class="linkbtn right" data-action="dbx-disconnect">Afbryd forbindelsen til Dropbox</button></div>`
+    : `<form id="brForm" class="mt" novalidate><label for="brName">Filnavn</label><input id="brName" value="${esc(br.name)}" autocomplete="off">
+        <div class="hint">${br.mode === 'move' ? 'Filen flyttes til' : 'Filen gemmes i'} mappen <b>${esc(br.path || DBX_ROOT_LABEL.toLowerCase())}</b>.</div>
+        <div class="err" id="ferr" role="alert"></div>
+        <div class="formbtns mt"><button class="btn primary">${br.mode === 'move' ? 'Flyt hertil' : 'Gem her'}</button><button type="button" class="btn" data-action="br-newfolder">Ny mappe</button><button type="button" class="btn" data-action="close">Annuller</button></div></form>`;
+  $('modalBody').innerHTML = `<div class="small" style="margin-bottom:10px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="muted">Mappe:</span> ${crumbs}</div>
+    ${br.path ? `<div style="margin-bottom:8px"><button class="linkbtn" data-action="br-go" data-path="${esc(dirOf(br.path))}">← Op ét niveau</button></div>` : ''}
+    <div class="register" style="max-height:46vh;overflow-y:auto"><table><tbody>${rows}</tbody></table></div>${bottom}`;
+  const inp = $('brName');
+  if (inp) { inp.addEventListener('input', () => { br.name = inp.value; }); $('brForm').onsubmit = ev => { ev.preventDefault(); brSubmit(); }; }
+}
+
+async function brNewFolder() {
+  const name = (prompt('Navn på den nye mappe:') || '').trim().replace(/[\\/:*?"<>|]/g, '-');
+  if (!name) return;
+  try { const r = await dbxRpc('files/create_folder_v2', { path: joinPath(br.path, name), autorename: false }); br.path = r.metadata.path_display; await brLoad(); }
+  catch (e) { if (isConflict(e)) { br.path = joinPath(br.path, name); await brLoad(); } else { $('ferr') ? $('ferr').textContent = 'Mappen kunne ikke oprettes: ' + e.message : toast(e.message); } }
+}
+
+async function brSubmit() {
+  let name = (br.name || '').trim().replace(/[\\/:*?"<>|]/g, '-');
+  if (!name) { $('ferr').textContent = 'Skriv et filnavn.'; return; }
+  if (!/\.xlsx$/i.test(name)) name += '.xlsx';
+  const target = joinPath(br.path, name), mode = br.mode, dir = br.path;
+  if (mode === 'move') {
+    if (target.toLowerCase() === dbx.path.toLowerCase()) { closeModal(); return; }
+    try {
+      const r = await dbxRpc('files/move_v2', { from_path: dbx.path, to_path: target, autorename: false });
+      closeModal(); setDbxSource(r.metadata); fileName = r.metadata.name; rememberDir(dir); saveLocal(); render(); toast('Filen ligger nu i Dropbox som ' + r.metadata.path_display);
+    } catch (e) {
+      if (e instanceof DbxError && e.status === 409 && /conflict/.test(e.summary)) { $('ferr').textContent = 'Der findes allerede en fil med det navn i mappen. Vælg et andet navn.'; return; }
+      closeModal(); dbxFail('Filen kunne ikke flyttes', e, 'saveas');
+    }
+    return;
+  }
+  closeModal();
+  try {
+    const bytes = await buildXlsx(workbookSheets());
+    let meta;
+    try { meta = await dbxUpload(target, bytes, { '.tag': 'add' }); }
+    catch (e) {
+      if (!isConflict(e)) throw e;
+      if (!confirm(`Der findes allerede en fil, der hedder “${name}”, i den mappe. Vil du overskrive den?`)) return;
+      meta = await dbxUpload(target, bytes, { '.tag': 'overwrite' });
+    }
+    setDbxSource(meta); fileHandle = null; handlePending = false; fileName = meta.name; dirty = false; oldFormat = false; dbxPending = false; rememberDir(dir);
+    lastSavedAt = Date.now(); autoErr = ''; conflict = null; saveLocal(); render(); toast('Gemt i Dropbox som ' + meta.path_display);
+  } catch (e) { dbxFail('Filen kunne ikke gemmes i Dropbox', e, 'saveas'); }
+}
+
+const dbxPicker = () => dbxBrowse('open');
+const dbxSaveAsForm = () => dbxBrowse('save');
 
 async function dbxOpen(path, quiet) {
   const { bytes, meta } = await dbxDownload(path);
@@ -1408,32 +1515,6 @@ async function dbxSave() {
   } catch (e) { dbxFail('Filen kunne ikke gemmes i Dropbox', e, 'save'); }
 }
 
-function dbxSaveAsForm() {
-  if (!dbxAuth()) return dbxLogin('saveas');
-  const suggested = (fileName || 'Aktindsigt-og-klager.xlsx').replace(/\.xlsx$/i, '') + '.xlsx';
-  openModal('Gem i Dropbox som…', `<form id="f" novalidate><label for="dbxName">Filnavn</label><input id="dbxName" name="name" value="${esc(suggested)}" autocomplete="off">
-    <div class="hint">Filen gemmes i appens mappe i din Dropbox (Apps).</div><div class="err" id="ferr" role="alert"></div>
-    <div class="formbtns mt"><button class="btn primary">Gem i Dropbox</button><button type="button" class="btn" data-action="close">Annuller</button></div></form>`);
-  $('f').onsubmit = async ev => {
-    ev.preventDefault();
-    let name = $('dbxName').value.trim().replace(/[\\/:*?"<>|]/g, '-');
-    if (!name) { $('ferr').textContent = 'Skriv et filnavn.'; return; }
-    if (!/\.xlsx$/i.test(name)) name += '.xlsx';
-    closeModal();
-    try {
-      const bytes = await buildXlsx(workbookSheets());
-      let meta;
-      try { meta = await dbxUpload('/' + name, bytes, { '.tag': 'add' }); }
-      catch (e) {
-        if (!isConflict(e)) throw e;
-        if (!confirm(`Der findes allerede en fil, der hedder “${name}”, i Dropbox. Vil du overskrive den?`)) return;
-        meta = await dbxUpload('/' + name, bytes, { '.tag': 'overwrite' });
-      }
-      setDbxSource(meta); fileHandle = null; handlePending = false; fileName = meta.name; dirty = false; oldFormat = false; dbxPending = false;
-      lastSavedAt = Date.now(); autoErr = ''; conflict = null; saveLocal(); render(); toast('Gemt i Dropbox som ' + meta.name);
-    } catch (e) { dbxFail('Filen kunne ikke gemmes i Dropbox', e, 'saveas'); }
-  };
-}
 
 async function dbxDisconnect() {
   if (!confirm('Afbryde forbindelsen til Dropbox på denne enhed? Filen i Dropbox bliver ikke slettet, og dine data i appen bliver liggende.')) return;
@@ -1627,7 +1708,11 @@ document.addEventListener('click', e => {
     case 'dbx-saveas': dbxSaveAsForm(); break;
     case 'dbx-disconnect': dbxDisconnect(); break;
     case 'dbx-login': closeModal(); dbxLogin(b.dataset.next || 'open'); break;
-    case 'dbx-open-file': if (confirmDiscard()) { closeModal(); dbxOpen(b.dataset.path).catch(err => dbxFail('Filen kunne ikke hentes fra Dropbox', err, 'open')); } break;
+    case 'br-go': br.path = b.dataset.path; brLoad(); break;
+    case 'br-pick': br.name = b.dataset.name; brRender(); break;
+    case 'br-newfolder': brNewFolder(); break;
+    case 'dbx-move': dbxBrowse('move'); break;
+    case 'dbx-open-file': if (confirmDiscard()) { closeModal(); rememberDir(dirOf(b.dataset.path)); dbxOpen(b.dataset.path).catch(err => dbxFail('Filen kunne ikke hentes fra Dropbox', err, 'open')); } break;
     case 'dbx-reload':
       if (!dbx) break;
       (dirty ? dbxRpc('files/get_metadata', { path: dbx.path }).then(() => { dbxPending = false; render(); toast('Forbindelsen til Dropbox virker igen. Husk at gemme.'); }) : dbxOpen(dbx.path))
@@ -1638,6 +1723,7 @@ document.addEventListener('click', e => {
     case 'edit-akt': aktForm(aktById(id)); break;
     case 'edit-klage': klageForm(S.klager.find(k => k.id === id)); break;
     case 'new-klage': klageForm({}, id); break;
+    case 'forward-klage': { const pk = S.klager.find(x => x.id === id); if (pk) klageForm({ forrigeId: pk.id, instans: 'Ankestyrelsen', dato: today() }, pk.aktId); break; }
     case 'timeline': case 'events': case 'open-case': closeModal(); openDrawer(id); break;
     case 'close-drawer': closeDrawer(); break;
     case 'quick-rykker': eventForm(id); break;
